@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comment Agent</title>
+<style>
+  :root{
+    --bg:#faf9f7; --surface:#fff; --line:#e6e2dc; --ink:#1a1917; --muted:#6f6a63;
+    --accent:#1f4d3d; --accent-soft:#e8f0ec; --shadow:0 1px 2px rgba(26,25,23,.05),0 8px 24px -12px rgba(26,25,23,.15);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#14140f; --surface:#1c1c18; --line:#2e2e28; --ink:#f0ede7; --muted:#9a958c;
+      --accent:#7fd4b0; --accent-soft:#1e2f28; --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px -12px rgba(0,0,0,.6);}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:860px;margin:0 auto;padding:40px 20px 80px}
+  header{margin-bottom:32px}
+  .badge{display:inline-flex;align-items:center;gap:7px;font-size:12px;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--muted);font-weight:600}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+  h1{font-size:clamp(28px,5vw,40px);letter-spacing:-.025em;margin:12px 0 8px;font-weight:640}
+  .sub{color:var(--muted);font-size:17px;max-width:56ch;margin:0}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;
+    padding:22px;box-shadow:var(--shadow)}
+  .seg{display:inline-flex;background:var(--bg);border:1px solid var(--line);
+    border-radius:10px;padding:3px;margin-bottom:16px}
+  .seg button{border:0;background:none;color:var(--muted);font:inherit;font-size:14px;
+    font-weight:550;padding:7px 14px;border-radius:7px;cursor:pointer;transition:.15s}
+  .seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
+  label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:7px}
+  textarea,input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:11px;
+    padding:13px 15px;font:inherit;color:var(--ink);resize:vertical;transition:.15s}
+  textarea{min-height:150px;line-height:1.55}
+  textarea:focus,input:focus{outline:0;border-color:var(--accent);
+    box-shadow:0 0 0 3px var(--accent-soft)}
+  .row{display:grid;grid-template-columns:1fr 150px;gap:14px;margin-top:16px}
+  @media(max-width:600px){.row{grid-template-columns:1fr}}
+  .chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:16px}
+  .chip{border:1px solid var(--line);background:var(--bg);color:var(--muted);font:inherit;
+    font-size:13px;font-weight:550;padding:7px 13px;border-radius:99px;cursor:pointer;transition:.15s}
+  .chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);
+    color:var(--bg);}
+  .actions{display:flex;gap:10px;align-items:center;margin-top:20px;flex-wrap:wrap}
+  .btn{border:0;border-radius:11px;font:inherit;font-weight:600;font-size:15px;
+    padding:12px 22px;cursor:pointer;transition:.15s;background:var(--accent);color:var(--bg)}
+  .btn:hover{filter:brightness(1.08)}
+  .btn:disabled{opacity:.5;cursor:default;filter:none}
+  .btn.ghost{background:transparent;color:var(--muted);border:1px solid var(--line)}
+  .hint{color:var(--muted);font-size:13px}
+  .out{margin-top:30px;display:grid;gap:12px}
+  .draft{background:var(--surface);border:1px solid var(--line);border-radius:14px;
+    padding:18px 20px;box-shadow:var(--shadow);animation:rise .35s ease both}
+  @keyframes rise{from{opacity:0;transform:translateY(8px)}}
+  .draft p{margin:0 0 14px;font-size:16px;line-height:1.6;white-space:pre-wrap}
+  .draft footer{display:flex;gap:8px;align-items:center}
+  .copy{border:1px solid var(--line);background:var(--bg);color:var(--muted);font:inherit;
+    font-size:13px;font-weight:600;padding:6px 13px;border-radius:8px;cursor:pointer;transition:.15s}
+  .copy:hover{color:var(--ink);border-color:var(--accent)}
+  .copy.done{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+  .n{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;margin-right:auto;
+    letter-spacing:.06em;font-weight:600}
+  .err{border-color:#c2554d;color:#c2554d;background:var(--surface)}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;
+    border-top-color:transparent;border-radius:50%;animation:sp .7s linear infinite;
+    vertical-align:-2px;margin-right:8px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .list{margin-top:40px}
+  .list-head{display:flex;align-items:baseline;gap:12px;margin-bottom:14px}
+  .list-head h2{font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+    margin:0;font-weight:600;margin-right:auto}
+  .item{background:var(--surface);border:1px solid var(--line);border-radius:14px;
+    padding:15px 18px;box-shadow:var(--shadow);margin-bottom:10px;display:flex;gap:14px;
+    align-items:flex-start}
+  .item .body{flex:1;min-width:0}
+  .item .who{font-weight:600;font-size:14px;margin-bottom:3px}
+  .item .snip{color:var(--muted);font-size:13.5px;line-height:1.5;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .tag{display:inline-block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;
+    font-weight:600;padding:2px 8px;border-radius:99px;margin-left:8px;
+    background:var(--accent-soft);color:var(--accent)}
+  .tag.pending{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
+  .empty{color:var(--muted);font-size:14px;padding:4px 2px}
+  .strip{margin-top:36px;padding:18px 20px;border:1px dashed var(--line);border-radius:14px;
+    display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .strip div{flex:1;min-width:220px}
+  .strip b{display:block;font-size:14px;margin-bottom:3px}
+  .strip span{color:var(--muted);font-size:13px}
+  footer.foot{margin-top:40px;color:var(--muted);font-size:13px;text-align:center;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="badge"><span class="dot"></span> Comment Agent</div>
+    <h1>Say something worth reading.</h1>
+    <p class="sub">Replying to every comment is what actually grows a post, and it's the part
+      nobody has time for. Paste the thread. Get drafts that sound like you, not like a bot
+      that read a listicle.</p>
+  </header>
+
+  <div class="card">
+    <div class="seg" role="group">
+      <button id="m-reply" aria-pressed="true">Reply to a comment</button>
+      <button id="m-comment" aria-pressed="false">Comment on a post</button>
+    </div>
+
+    <label for="text" id="tlabel">The comment someone left on your post</label>
+    <textarea id="text" placeholder="Paste it here. Include your original post above it if you have it &mdash; more context makes the reply land better."></textarea>
+
+    <div class="row">
+      <div>
+        <label for="author">Who wrote it <span style="font-weight:400">(optional)</span></label>
+        <input id="author" placeholder="Jordan Reyes, Platform Eng at Stripe">
+      </div>
+      <div>
+        <label for="count">How many</label>
+        <input id="count" type="number" min="1" max="5" value="3">
+      </div>
+    </div>
+
+    <div class="chips" id="tones">
+      <button class="chip" data-t="dry" aria-pressed="true">Dry</button>
+      <button class="chip" data-t="warm" aria-pressed="false">Warm</button>
+      <button class="chip" data-t="contrarian" aria-pressed="false">Contrarian</button>
+      <button class="chip" data-t="technical" aria-pressed="false">Technical</button>
+      <button class="chip" data-t="kitchen" aria-pressed="false">Kitchen analogy</button>
+    </div>
+
+    <div class="actions">
+      <button class="btn" id="go">Draft it</button>
+      <button class="btn ghost" id="watch">Watch this thread</button>
+      <span class="hint" id="hint">Nothing is ever posted for you.</span>
+    </div>
+  </div>
+
+  <div class="out" id="out"></div>
+
+  <section class="list" id="wrap-watch" hidden>
+    <div class="list-head">
+      <h2>On the watchlist</h2>
+      <button class="copy" id="refresh">Refresh</button>
+    </div>
+    <div id="watchlist"></div>
+  </section>
+
+  <div class="strip">
+    <div>
+      <b>The morning agent</b>
+      <span>Anything you put on the watchlist gets drafted overnight and emailed to you at
+        7am Pacific. Nothing waiting means no email &mdash; no streak, no nag, no filler.</span>
+    </div>
+  </div>
+
+  <footer class="foot">
+    Built for the AWS Weekend Challenge &middot; Bedrock, Lambda, API Gateway, DynamoDB,
+    EventBridge, SES, S3
+  </footer>
+</div>
+
+<script>
+const API = "__API_BASE__";
+const $ = s => document.querySelector(s);
+let mode = "reply", tone = "dry";
+
+const LABELS = {
+  reply: "The comment someone left on your post",
+  comment: "The post you want to comment on"
+};
+const PLACE = {
+  reply: "Paste it here. Include your original post above it if you have it — more context makes the reply land better.",
+  comment: "Paste the full post text. The more of it you include, the more specific the comment can be."
+};
+
+function setMode(m){
+  mode = m;
+  $("#m-reply").setAttribute("aria-pressed", m === "reply");
+  $("#m-comment").setAttribute("aria-pressed", m === "comment");
+  $("#tlabel").textContent = LABELS[m];
+  $("#text").placeholder = PLACE[m];
+}
+$("#m-reply").onclick = () => setMode("reply");
+$("#m-comment").onclick = () => setMode("comment");
+
+$("#tones").onclick = e => {
+  const b = e.target.closest(".chip"); if(!b) return;
+  tone = b.dataset.t;
+  [...$("#tones").children].forEach(c => c.setAttribute("aria-pressed", c === b));
+};
+
+function payload(){
+  return {
+    mode, tone,
+    text: $("#text").value.trim(),
+    author: $("#author").value.trim(),
+    count: Math.max(1, Math.min(5, +$("#count").value || 3))
+  };
+}
+
+function card(html, cls=""){
+  const d = document.createElement("div");
+  d.className = "draft " + cls;
+  d.innerHTML = html;
+  return d;
+}
+
+function render(drafts){
+  const out = $("#out");
+  out.innerHTML = "";
+  drafts.forEach((t, i) => {
+    const el = card(`<p></p><footer><span class="n">0${i+1}</span>
+      <button class="copy">Copy</button></footer>`);
+    el.querySelector("p").textContent = t;
+    el.querySelector(".copy").onclick = ev => {
+      navigator.clipboard.writeText(t);
+      ev.target.textContent = "Copied";
+      ev.target.classList.add("done");
+      setTimeout(() => { ev.target.textContent = "Copy"; ev.target.classList.remove("done"); }, 1600);
+    };
+    out.appendChild(el);
+  });
+}
+
+function fail(msg){
+  $("#out").innerHTML = "";
+  const el = card(`<p></p>`, "err");
+  el.querySelector("p").textContent = msg;
+  $("#out").appendChild(el);
+}
+
+async function post(path, body){
+  const r = await fetch(API + path, {
+    method: "POST",
+    headers: {"content-type": "application/json"},
+    body: JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({error: "The server sent something unreadable."}));
+  if(!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
+  return j;
+}
+
+$("#go").onclick = async () => {
+  const p = payload();
+  if(p.text.length < 15) return fail("Paste a bit more — there's nothing to react to yet.");
+  const btn = $("#go");
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span>Thinking';
+  $("#out").innerHTML = "";
+  try{
+    render((await post("/draft", p)).drafts);
+  }catch(e){
+    fail(e.message);
+  }finally{
+    btn.disabled = false;
+    btn.textContent = "Draft it";
+  }
+};
+
+$("#watch").onclick = async () => {
+  const p = payload();
+  if(p.text.length < 15) return fail("Paste something to watch first.");
+  const b = $("#watch");
+  b.disabled = true;
+  try{
+    await post("/watch", p);
+    b.textContent = "On the watchlist";
+    $("#hint").textContent = "It'll be drafted in tomorrow's 7am email.";
+    loadWatchlist();
+    setTimeout(() => { b.textContent = "Watch this thread"; b.disabled = false; }, 2400);
+  }catch(e){
+    fail(e.message);
+    b.disabled = false;
+  }
+};
+
+async function remove(id, el){
+  el.style.opacity = ".4";
+  try{
+    const r = await fetch(API + "/watch", {
+      method: "DELETE",
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify({id})
+    });
+    if(!r.ok) throw new Error("Could not remove that one.");
+    loadWatchlist();
+  }catch(e){
+    el.style.opacity = "1";
+    fail(e.message);
+  }
+}
+
+function watchRow(item){
+  const el = document.createElement("div");
+  el.className = "item";
+  el.innerHTML = `<div class="body">
+      <div class="who"></div>
+      <div class="snip"></div>
+    </div><button class="copy">Remove</button>`;
+  const who = el.querySelector(".who");
+  who.textContent = item.author || "someone in your network";
+  const tag = document.createElement("span");
+  tag.className = item.drafted ? "tag" : "tag pending";
+  tag.textContent = item.drafted ? "drafted" : "queued";
+  who.appendChild(tag);
+  el.querySelector(".snip").textContent = item.text || "";
+  el.querySelector(".copy").onclick = () => remove(item.sk, el);
+  return el;
+}
+
+async function loadWatchlist(){
+  const box = $("#watchlist");
+  try{
+    const r = await fetch(API + "/watch");
+    if(!r.ok) throw new Error("no");
+    const {items = []} = await r.json();
+    $("#wrap-watch").hidden = false;
+    box.innerHTML = "";
+    if(!items.length){
+      box.innerHTML = `<div class="empty">Nothing queued. No email tomorrow &mdash;
+        which is the point.</div>`;
+      return;
+    }
+    items.forEach(i => box.appendChild(watchRow(i)));
+  }catch(e){
+    $("#wrap-watch").hidden = true;  // API not reachable yet; don't show a broken shell
+  }
+}
+
+$("#refresh").onclick = loadWatchlist;
+
+setMode("reply");
+loadWatchlist();
+</script>
+</body>
+</html>
