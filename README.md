@@ -4,7 +4,7 @@ Replying to every comment is what actually grows a LinkedIn post, and it's the p
 has time for. Paste the thread, get drafts that sound like you. Nothing is ever posted for
 you — the app is a clipboard, not an autopilot.
 
-**Live** http://comment-agent-site-395840094720.s3-website-us-east-1.amazonaws.com
+**Live** http://comment-agent-zacfaber.s3-website-us-east-1.amazonaws.com
 **API** https://sffg13b1zh.execute-api.us-east-1.amazonaws.com
 **Repo** https://github.com/zacfaber/comment-agent
 

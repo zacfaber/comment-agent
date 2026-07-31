@@ -10,7 +10,7 @@ ROLE_NAME=comment-agent-lambda
 ROLE_ARN="arn:aws:iam::${ACCOUNT}:role/${ROLE_NAME}"
 API_FN=comment-agent-api
 DIGEST_FN=comment-agent-digest
-BUCKET="comment-agent-site-${ACCOUNT}"
+BUCKET=${SITE_BUCKET:-comment-agent-zacfaber}  # globally unique; deliberately not the account id
 RULE=comment-agent-morning
 MODEL_ID=${MODEL_ID:-us.anthropic.claude-sonnet-4-5-20250929-v1:0}
 EMAIL=${DIGEST_EMAIL:-zacfaber@icloud.com}
@@ -42,8 +42,11 @@ if ! aws iam get-role --role-name "$ROLE_NAME" >/dev/null 2>&1; then
 else
   echo "  reusing $ROLE_NAME"
 fi
+# The checked-in policy is a template -- no account number lives in the repo.
+sed -e "s/__REGION__/$REGION/" -e "s/__ACCOUNT__/$ACCOUNT/" -e "s/__TABLE__/$TABLE/" \
+  "$ROOT/infra/lambda-policy.json" > "$BUILD/policy.json"
 aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name comment-agent-perms \
-  --policy-document "file://$ROOT/infra/lambda-policy.json"
+  --policy-document "file://$BUILD/policy.json"
 
 # ------------------------------------------------------------------ ddb -----
 say "Syncing table"

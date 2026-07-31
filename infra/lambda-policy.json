@@ -14,7 +14,7 @@
     {
       "Effect": "Allow",
       "Action": ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:DeleteItem", "dynamodb:UpdateItem"],
-      "Resource": "arn:aws:dynamodb:us-east-1:395840094720:table/comment-agent-watchlist"
+      "Resource": "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/__TABLE__"
     },
     {
       "Effect": "Allow",

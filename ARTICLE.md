@@ -76,16 +76,15 @@ any instruction about what to write.
 ## AWS Services Used / Architecture Overview
 
 ```
-                    ┌──────────────────────────────┐
-   Browser ────────▶│  S3 (static website)         │
-                    └──────────────────────────────┘
-       │
+                     ┌────────────────────────┐
+   Browser ─────────▶│  S3 (static website)   │
+       │             └────────────────────────┘
        │  fetch()
        ▼
-┌──────────────────┐     ┌─────────────────┐     ┌──────────────────────┐
-│  API Gateway     │────▶│  Lambda         │────▶│  Bedrock             │
-│  (HTTP API)      │     │  comment-agent-api   │     │  Claude Sonnet 4.5   │
-│  throttled 2 r/s │     └────────┬────────┘     └──────────────────────┘
+┌──────────────────┐   ┌──────────────────────┐   ┌──────────────────────┐
+│  API Gateway     │──▶│  Lambda              │──▶│  Bedrock             │
+│  (HTTP API)      │   │  comment-agent-api   │   │  Claude Sonnet 4.5   │
+│  throttled 2 r/s │   └──────────┬───────────┘   └──────────────────────┘
 └──────────────────┘              │
                                   ▼
                        ┌──────────────────────┐
@@ -94,10 +93,10 @@ any instruction about what to write.
                        └──────────┬───────────┘
                                   │
 ┌──────────────────┐              ▼
-│  EventBridge     │     ┌─────────────────┐     ┌──────────┐
-│  cron(0 14 * *)  │────▶│  Lambda         │────▶│  SES     │───▶ inbox
-│  = 7am Pacific   │     │  comment-agent-digest│     └──────────┘
-└──────────────────┘     └─────────────────┘
+│  EventBridge     │   ┌──────────────────────┐   ┌──────────┐
+│  cron(0 14 * *)  │──▶│  Lambda              │──▶│  SES     │──▶ inbox
+│  = 7am Pacific   │   │  comment-agent-digest│   └──────────┘
+└──────────────────┘   └──────────────────────┘
 ```
 
 - **Amazon Bedrock** — Claude Sonnet 4.5 via the Converse API, for every draft.
@@ -147,7 +146,7 @@ because the ticket is up.
 
 ## Link to App and Repo
 
-**Live app:** http://comment-agent-site-395840094720.s3-website-us-east-1.amazonaws.com
+**Live app:** http://comment-agent-zacfaber.s3-website-us-east-1.amazonaws.com
 **Source:** https://github.com/zacfaber/comment-agent
 
 Paste any LinkedIn comment or post into the box and hit *Draft it*. Nothing is stored
