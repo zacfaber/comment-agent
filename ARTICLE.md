@@ -145,9 +145,14 @@ Coming from four years in restaurant kitchens before I got into cloud, the insti
 transfers directly: you don't plate something you wouldn't eat, and you don't send it just
 because the ticket is up.
 
-## Link to App
+## Link to App and Repo
 
 **Live app:** http://comment-agent-site-395840094720.s3-website-us-east-1.amazonaws.com
+**Source:** https://github.com/zacfaber/comment-agent
 
 Paste any LinkedIn comment or post into the box and hit *Draft it*. Nothing is stored
 unless you explicitly hit *Watch this thread*, and nothing is ever posted anywhere.
+
+The repo includes `infra/deploy.sh`, which brings the entire stack up from an empty
+account — IAM role, DynamoDB table, both Lambdas, the HTTP API, the EventBridge schedule,
+SES verification, and the S3 site — and is safe to re-run.

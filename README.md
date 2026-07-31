@@ -6,6 +6,7 @@ you — the app is a clipboard, not an autopilot.
 
 **Live** http://comment-agent-site-395840094720.s3-website-us-east-1.amazonaws.com
 **API** https://sffg13b1zh.execute-api.us-east-1.amazonaws.com
+**Repo** https://github.com/zacfaber/comment-agent
 
 ## The two halves
 
