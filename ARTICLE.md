@@ -4,74 +4,35 @@
 
 ---
 
-## Vision & What the App Does
+## Vision & What the app does
 
-LinkedIn recently shipped a "this is AI slop" button. That button exists because the
-comment sections got flooded with generated text that says nothing — "Great insight!",
-"This is spot on!", "Couldn't agree more!" — and everyone can tell.
+I post on LinkedIn. People comment. I almost never reply, because writing ten decent replies takes an hour and they all end up sounding fake anyway.
 
-Here's the annoying part of my week that sits right underneath that problem. Replying to
-every comment on a post is the single thing that most reliably grows it. It's also
-genuinely time-consuming, and it's the first thing that gets dropped when I have class,
-work, and a Student Builder Group to run. So the comments sit there. The post dies. And
-the tools that promise to fix this are the exact tools that produced the slop button.
+LinkedIn just shipped a "this is AI slop" button. Which is funny, because every tool that offers to fix my problem is the thing that made that button necessary.
 
-**Comment Agent** is a drafting tool for the other outcome. You paste in a comment somebody
-left on your post, or a post you want to comment on, pick a tone, and get three genuinely
-different drafts written in your voice. You copy the one that's actually true and paste it
-into LinkedIn yourself.
+Comment Agent drafts LinkedIn comments and replies that don't read like that. You paste in a comment someone left on your post, or a post you want to comment on. Pick a tone. You get three drafts. You copy the one you'd actually say and paste it yourself.
 
-The constraint that shapes the whole thing: **it never posts anything.** No OAuth, no
-write access, no automation into the feed. It's a clipboard, not a bot. That's not a
-limitation I worked around, it's the product. The moment a tool can post for you, it
-starts posting things you didn't mean.
+It never posts anything. No LinkedIn login, no permissions, no automation into the feed. It's a clipboard.
 
-The second half is an agent. Hit *Watch this thread* on anything and a scheduled Lambda
-drafts it overnight and emails you at 7am Pacific. If nothing is queued, **you get no
-email.** That was a real design decision I'll come back to.
+There's also a watchlist. Save something and a Lambda drafts it overnight and emails you at 7am. Nothing saved means no email.
 
 ## How You Built It
 
-I started with a much bigger idea: an app that *monitors* your LinkedIn, watches for new
-comments on your posts, and drafts replies automatically.
+Started way bigger. I wanted it to watch my LinkedIn and reply to comments on its own.
 
-That idea died in about twenty minutes of research, and it's the most useful thing I
-learned this weekend. **LinkedIn has no API that lets a third-party app read your feed,
-your posts' comments, or your network's activity.** Sign-In-with-LinkedIn returns your own
-profile and nothing else. Feed and comment access is partner-tier, gated behind a company
-page and an approval process measured in weeks. Scraping it would violate their terms and
-risk the account I'm trying to grow.
+That doesn't work. LinkedIn has no API that lets an app read your feed or your comments. It's partner-tier, gated behind an approval process that takes weeks. Scraping breaks their terms and would put my account at risk. So I killed that and made the input a paste box.
 
-So the input is a paste box. On purpose.
+Then I built something dumb. If your watchlist was empty, the morning email still showed up with "5 comments you could leave today," generated off five fake posts I hardcoded into the source. Fake people. Fake posts.
 
-I want to be straight about a wrong turn, because it's the most interesting part of the
-build. My first version had an empty-state feature: if your watchlist was empty, the
-morning email would still arrive with "five comments you could leave today," generated
-from five scenarios I had hardcoded into the source. Fictional posts. Invented people.
+Demoed great. Also the exact thing I built this app to argue against — generated text with nothing real behind it, on a schedule, so a number stays green. Deleted it. Now if nothing's saved, no email goes out.
 
-It demoed beautifully. It was also the exact thing I built this app to argue against —
-generated text with no real input behind it, produced on a schedule so a number stays
-green. I deleted it. Now if nothing is queued, no email goes out. That is a worse
-engagement metric and a much better product, and I'd rather ship the honest version.
+Bugs I hit, all of them found by calling the deployed endpoint instead of trusting my own code:
 
-Three bugs worth passing along, all found by actually calling the deployed endpoints
-instead of trusting that the code looked right:
+- Bedrock throws `ValidationException` if you set `temperature` and `topP` together on Claude. Pick one. Every draft request was failing until I dropped `topP`.
+- DynamoDB hands back numbers as `Decimal` and `json.dumps` refuses them. My `GET /watch` route 500'd the first time a record had a TTL on it.
+- The digest marked items done *before* the email sent. If SES failed, the draft was gone and the thread was marked finished. Moved it to after.
 
-1. **`temperature` and `topP` can't both be set** on current Anthropic models via the
-   Bedrock Converse API. It throws `ValidationException`. Every draft request was failing
-   until I dropped `topP`.
-2. **DynamoDB returns every number as a `Decimal`,** and `json.dumps` refuses to serialize
-   it. My `GET /watch` route returned a 500 the first time an item had a TTL on it. Fixed
-   with a small `default=` encoder.
-3. **The digest marked items as "drafted" before the email sent.** If SES failed, the
-   draft was destroyed and the thread was marked done. I moved the update to after SES
-   accepts, so a failure costs a retry instead of the work.
-
-The prompt layer is the actual product, and it's about 90 lines. Most of it is a list of
-things the model must never do — no "I'm thrilled to share," no "Here's the thing," no
-rocket emoji, no bullet lists, no closing with "Thoughts?", no restating the post back at
-the author before saying anything. The negative space did far more for output quality than
-any instruction about what to write.
+The prompt file is the actual product and it's mostly a list of stuff the model isn't allowed to do. No "I'm thrilled to share." No "Here's the thing." No rocket emoji, no bullet lists, no ending with "Thoughts?" Telling it what *not* to write did way more than telling it what to write.
 
 ## AWS Services Used / Architecture Overview
 
@@ -99,59 +60,34 @@ any instruction about what to write.
 └──────────────────┘   └──────────────────────┘
 ```
 
-- **Amazon Bedrock** — Claude Sonnet 4.5 via the Converse API, for every draft.
-- **AWS Lambda** — two functions off one 8KB zip. `comment-agent-api` serves the routes;
-  `comment-agent-digest` is the agent. No dependencies; boto3 ships in the runtime.
-- **Amazon API Gateway** — HTTP API, one `$default` route. The Lambda does its own routing
-  on `rawPath`. Stage throttled to 2 req/s, burst 5, because the endpoint is public and
-  every call spends tokens.
-- **Amazon DynamoDB** — the watchlist. On-demand billing, `ttl` attribute so watched
-  threads expire after 30 days and the table cleans itself out.
-- **Amazon EventBridge** — **this is how the agent is triggered.** A scheduled rule,
-  `cron(0 14 * * ? *)` (14:00 UTC = 7am Pacific), invokes `comment-agent-digest` daily. No
-  server, no polling loop, no always-on compute.
-- **Amazon SES** — sends the morning digest.
-- **Amazon S3** — hosts the front end. One HTML file, no build step, no framework.
-- **AWS IAM** — one scoped execution role: Bedrock invoke, one table by ARN, SES send,
-  logs.
+- **Bedrock** — Claude Sonnet 4.5 through the Converse API. Writes every draft.
+- **Lambda** — two functions off one 8KB zip. No dependencies, boto3 is already in the runtime.
+- **API Gateway** — HTTP API, one route, the Lambda handles its own routing. Throttled to 2 req/s because it's public and every call spends tokens.
+- **DynamoDB** — the watchlist. On-demand, 30 day TTL so it cleans itself up.
+- **EventBridge** — this is how the agent gets triggered. `cron(0 14 * * ? *)`, which is 14:00 UTC, which is 7am Pacific. Fires the digest Lambda. No server, no polling.
+- **SES** — sends the morning email.
+- **S3** — hosts the front end. One HTML file, no build step.
+- **IAM** — one role, scoped to the one table.
 
-The whole thing deploys from a single idempotent bash script that creates what's missing
-and updates what exists, then prints the live URLs.
+The whole stack comes up from one bash script. Safe to run over and over.
 
 ## What You Learned
 
-**Test the deployed thing, not the code.** All three of my bugs were invisible in review
-and obvious the instant I `curl`ed the real endpoint. The `Decimal` one in particular only
-appeared after a record had aged enough to matter.
+Test the deployed thing, not the code. All three of my bugs looked fine on screen and broke the second I curl'd the real endpoint.
 
-**Listing a Bedrock model proves nothing about access.** `list-inference-profiles` happily
-returns models my account can't invoke. The only test is a real one-token `converse` call.
-I also found that a model I'd assumed was my fallback had been retired out from under me —
-it now returns "marked by provider as Legacy." Verify, don't assume.
+A Bedrock model showing up in the model list doesn't mean your account can call it. Only way to know is to actually call it. I also found out a model I assumed was my backup had been retired out from under me.
 
-**SES sandbox will bite you in production, not at deploy time.** In sandbox, both sender
-*and* recipient must be verified identities. My deploy script now checks verification
-status and triggers the email, but clicking the link is a human step that can't be
-automated — so the code has to treat a send failure as retryable rather than fatal.
+SES sandbox will get you. Both the sender and the recipient have to be verified or nothing sends, and clicking that verification link isn't something a deploy script can do for you. So the code has to treat a failed send as something to retry, not something to swallow.
 
-**The hardest engineering decision this weekend wasn't technical.** It was deleting a
-feature that demoed well because it was dishonest. An empty state that fabricates its own
-content to keep an email streak alive is exactly the behavior that got the "AI slop"
-button built in the first place. Building an anti-slop tool that quietly generates slop on
-a schedule would have been a very funny thing to ship by accident.
+Hardest part this weekend wasn't code. It was deleting the fake fallback, which demoed better than what I ended up shipping.
 
-Coming from four years in restaurant kitchens before I got into cloud, the instinct
-transfers directly: you don't plate something you wouldn't eat, and you don't send it just
-because the ticket is up.
+I worked restaurant kitchens for four years before I got into any of this. Same rule applies. Don't send it if you wouldn't eat it.
 
 ## Link to App and Repo
 
-**Live app:** http://comment-agent-zacfaber.s3-website-us-east-1.amazonaws.com
-**Source:** https://github.com/zacfaber/comment-agent
+**App:** http://comment-agent-zacfaber.s3-website-us-east-1.amazonaws.com
+**Repo:** https://github.com/zacfaber/comment-agent
 
-Paste any LinkedIn comment or post into the box and hit *Draft it*. Nothing is stored
-unless you explicitly hit *Watch this thread*, and nothing is ever posted anywhere.
+Paste any LinkedIn comment or post in and hit Draft it. Nothing gets saved unless you hit Watch this thread, and nothing gets posted anywhere.
 
-The repo includes `infra/deploy.sh`, which brings the entire stack up from an empty
-account — IAM role, DynamoDB table, both Lambdas, the HTTP API, the EventBridge schedule,
-SES verification, and the S3 site — and is safe to re-run.
+Repo has `infra/deploy.sh`, which brings the whole thing up from an empty AWS account — role, table, both Lambdas, API, schedule, SES check, S3 site.
