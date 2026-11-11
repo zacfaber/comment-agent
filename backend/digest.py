@@ -13,7 +13,7 @@ import os
 import time
 
 import boto3
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 
 from app import generate
 
@@ -24,13 +24,21 @@ SENDER = os.environ["DIGEST_FROM"]
 table = boto3.resource("dynamodb").Table(TABLE)
 ses = boto3.client("ses")
 
-def pending():
-    res = table.query(
-        KeyConditionExpression=Key("pk").eq("watch"),
-        ScanIndexForward=False,
-        Limit=10,
-    )
-    return [i for i in res.get("Items", []) if not i.get("drafted")]
+def pending(limit=10):
+    """Oldest undrafted items first. The filter runs inside the paging loop, so a pile of
+    already-drafted items can't push a queued one out of reach."""
+    found, kwargs = [], {
+        "KeyConditionExpression": Key("pk").eq("watch"),
+        "FilterExpression": Attr("drafted").eq(False),
+        "ScanIndexForward": True,
+    }
+    while len(found) < limit:
+        res = table.query(**kwargs)
+        found.extend(res.get("Items", []))
+        if "LastEvaluatedKey" not in res:
+            break
+        kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]
+    return found[:limit]
 
 
 def mark_drafted(sk):
@@ -46,13 +54,17 @@ def build_sections():
     happens once the email is actually out the door."""
     sections, sks = [], []
     for item in pending():
-        drafts = generate(
-            item.get("mode", "comment"),
-            item["text"],
-            "dry",
-            3,
-            author=item.get("author"),
-        )
+        try:
+            drafts = generate(
+                item.get("mode", "comment"),
+                item["text"],
+                item.get("tone", "dry"),
+                3,
+                author=item.get("author"),
+            )
+        except Exception as exc:  # one bad item stays queued; the rest still go out
+            print(f"ERROR drafting {item['sk']}: {exc}")
+            continue
         sections.append({
             "heading": item.get("author", "someone in your network"),
             "context": item["text"][:400],
@@ -88,6 +100,8 @@ def render(sections):
 
 def handler(_event, _ctx):
     sections, sks = build_sections()
+    if not sections and pending(1):
+        raise RuntimeError("items are queued but every draft failed -- see the log above")
     if not sections:
         # Nothing waiting. Send nothing. A daily email you can ignore is worse than none.
         return {"sent": 0, "skipped": "nothing queued"}

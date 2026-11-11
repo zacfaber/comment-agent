@@ -11,7 +11,10 @@ ROLE_ARN="arn:aws:iam::${ACCOUNT}:role/${ROLE_NAME}"
 API_FN=comment-agent-api
 DIGEST_FN=comment-agent-digest
 BUCKET=${SITE_BUCKET:-comment-agent-zacfaber}  # globally unique; deliberately not the account id
-RULE=comment-agent-morning
+RULE=comment-agent-morning            # old EventBridge rule, removed below
+SCHEDULE=comment-agent-morning
+SCHED_ROLE=comment-agent-scheduler
+BUDGET_USD=${BUDGET_USD:-20}
 MODEL_ID=${MODEL_ID:-us.anthropic.claude-sonnet-4-5-20250929-v1:0}
 EMAIL=${DIGEST_EMAIL:-zacfaber@icloud.com}
 RUNTIME=python3.12
@@ -88,8 +91,25 @@ deploy_fn(){ # name, handler, timeout, env
 }
 
 say "Deploying functions"
-deploy_fn "$API_FN"    app.handler    60  "TABLE_NAME=$TABLE,MODEL_ID=$MODEL_ID"
+# The owner token gates the watchlist. Reuse the live one so redeploys don't log you out.
+OWNER_TOKEN=${OWNER_TOKEN:-$(aws lambda get-function-configuration --function-name "$API_FN" \
+  --query Environment.Variables.OWNER_TOKEN --output text 2>/dev/null || true)}
+if [ -z "$OWNER_TOKEN" ] || [ "$OWNER_TOKEN" = "None" ]; then
+  OWNER_TOKEN=$(openssl rand -hex 24)
+  echo "  generated a new owner token"
+fi
+deploy_fn "$API_FN"    app.handler    60  "TABLE_NAME=$TABLE,MODEL_ID=$MODEL_ID,OWNER_TOKEN=$OWNER_TOKEN"
 deploy_fn "$DIGEST_FN" digest.handler 300 "TABLE_NAME=$TABLE,MODEL_ID=$MODEL_ID,DIGEST_TO=$EMAIL,DIGEST_FROM=$EMAIL"
+
+# Spend guards. Throttling caps rate, not money: reserved concurrency caps how many Bedrock
+# calls can be in flight at once, and the digest never retries a failed morning on its own.
+aws lambda put-function-concurrency --function-name "$API_FN" \
+  --reserved-concurrent-executions 2 >/dev/null \
+  && echo "  $API_FN capped at 2 concurrent" \
+  || echo "  !! could not reserve concurrency (account limit too low?) -- throttle only"
+aws lambda put-function-event-invoke-config --function-name "$DIGEST_FN" \
+  --maximum-retry-attempts 0 >/dev/null
+echo "  $DIGEST_FN: no automatic retries"
 
 API_FN_ARN=$(aws lambda get-function --function-name "$API_FN" \
   --query Configuration.FunctionArn --output text)
@@ -140,15 +160,58 @@ echo "  $API_URL"
 
 # --------------------------------------------------------------- schedule ---
 say "Scheduling the morning agent"
-# 14:00 UTC = 7am Pacific daylight time.
-aws events put-rule --name "$RULE" --schedule-expression 'cron(0 14 * * ? *)' \
-  --description 'Comment Agent morning digest' >/dev/null
-aws lambda add-permission --function-name "$DIGEST_FN" --statement-id events-invoke \
-  --action lambda:InvokeFunction --principal events.amazonaws.com \
-  --source-arn "arn:aws:events:${REGION}:${ACCOUNT}:rule/${RULE}" >/dev/null 2>&1 || true
-aws events put-targets --rule "$RULE" \
-  --targets "Id=digest,Arn=$DIGEST_FN_ARN" >/dev/null
-echo "  daily at 14:00 UTC (7am Pacific)"
+# EventBridge Scheduler understands time zones, so 7am stays 7am across daylight saving.
+if ! aws iam get-role --role-name "$SCHED_ROLE" >/dev/null 2>&1; then
+  aws iam create-role --role-name "$SCHED_ROLE" --assume-role-policy-document '{
+    "Version":"2012-10-17",
+    "Statement":[{"Effect":"Allow","Principal":{"Service":"scheduler.amazonaws.com"},
+      "Action":"sts:AssumeRole"}]}' >/dev/null
+  echo "  created $SCHED_ROLE"
+  sleep 10
+fi
+aws iam put-role-policy --role-name "$SCHED_ROLE" --policy-name invoke-digest \
+  --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",
+    \"Action\":\"lambda:InvokeFunction\",\"Resource\":\"$DIGEST_FN_ARN\"}]}"
+SCHED_ARGS=(--name "$SCHEDULE" --schedule-expression 'cron(0 7 * * ? *)'
+  --schedule-expression-timezone America/Los_Angeles
+  --flexible-time-window Mode=OFF
+  --target "{\"Arn\":\"$DIGEST_FN_ARN\",\"RoleArn\":\"arn:aws:iam::${ACCOUNT}:role/${SCHED_ROLE}\",\"RetryPolicy\":{\"MaximumRetryAttempts\":0}}")
+if aws scheduler get-schedule --name "$SCHEDULE" >/dev/null 2>&1; then
+  aws scheduler update-schedule "${SCHED_ARGS[@]}" >/dev/null
+else
+  ok=""
+  for i in 1 2 3; do  # a brand-new role can take a few seconds to become assumable
+    if aws scheduler create-schedule "${SCHED_ARGS[@]}" >/dev/null; then ok=1; break; fi
+    sleep 10
+  done
+  # Stop before the old rule is deleted, so a failure here never leaves you with no digest.
+  [ -n "$ok" ] || { echo "  !! could not create schedule $SCHEDULE"; exit 1; }
+fi
+echo "  daily at 7:00 America/Los_Angeles"
+
+# Retire the old UTC rule so the digest doesn't fire twice.
+if aws events describe-rule --name "$RULE" >/dev/null 2>&1; then
+  aws events remove-targets --rule "$RULE" --ids digest >/dev/null 2>&1 || true
+  aws events delete-rule --name "$RULE"
+  aws lambda remove-permission --function-name "$DIGEST_FN" \
+    --statement-id events-invoke >/dev/null 2>&1 || true
+  echo "  removed old UTC rule $RULE"
+fi
+
+# ---------------------------------------------------------------- budget ----
+say "Budget alarm"
+if aws budgets describe-budget --account-id "$ACCOUNT" --budget-name comment-agent >/dev/null 2>&1; then
+  echo "  already set"
+else
+  aws budgets create-budget --account-id "$ACCOUNT" \
+    --budget "{\"BudgetName\":\"comment-agent\",\"BudgetLimit\":{\"Amount\":\"$BUDGET_USD\",\"Unit\":\"USD\"},
+      \"TimeUnit\":\"MONTHLY\",\"BudgetType\":\"COST\"}" \
+    --notifications-with-subscribers "[{\"Notification\":{\"NotificationType\":\"ACTUAL\",
+      \"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":80,\"ThresholdType\":\"PERCENTAGE\"},
+      \"Subscribers\":[{\"SubscriptionType\":\"EMAIL\",\"Address\":\"$EMAIL\"}]}]" \
+    && echo "  emails $EMAIL at 80% of \$$BUDGET_USD/month (whole account)" \
+    || echo "  !! could not create budget -- set one by hand in the Billing console"
+fi
 
 # ------------------------------------------------------------------- ses ----
 say "Checking email"
@@ -188,4 +251,5 @@ SITE="http://${BUCKET}.s3-website-${REGION}.amazonaws.com"
 printf "\n\033[1mLive.\033[0m\n"
 printf "  Site  %s\n" "$SITE"
 printf "  API   %s\n" "$API_URL"
-printf "  Test  curl -s %s/watch\n\n" "$API_URL"
+printf "  Owner %s/#owner=%s   <- open once; keep this private\n" "$SITE" "$OWNER_TOKEN"
+printf "  Test  curl -s %s/watch   (expect 403 without the owner token)\n\n" "$API_URL"

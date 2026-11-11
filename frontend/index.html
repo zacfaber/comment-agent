@@ -132,7 +132,7 @@
 
     <div class="actions">
       <button class="btn" id="go">Draft it</button>
-      <button class="btn ghost" id="watch">Watch this thread</button>
+      <button class="btn ghost" id="watch" hidden>Watch this thread</button>
       <span class="hint" id="hint">Nothing is ever posted for you.</span>
     </div>
   </div>
@@ -147,7 +147,7 @@
     <div id="watchlist"></div>
   </section>
 
-  <div class="strip">
+  <div class="strip" id="strip" hidden>
     <div>
       <b>The morning agent</b>
       <span>Anything you put on the watchlist gets drafted overnight and emailed to you at
@@ -164,6 +164,30 @@
 <script>
 const API = "__API_BASE__";
 const $ = s => document.querySelector(s);
+
+// The watchlist belongs to the owner. Open the site once as /#owner=<token>; the token is
+// kept in this browser and wiped from the address bar. Everyone else just gets drafting.
+function ownerToken(){
+  const m = location.hash.match(/owner=([\w-]+)/);
+  try{
+    if(m){ localStorage.setItem("ca-owner", m[1]); history.replaceState(null, "", location.pathname); }
+    return localStorage.getItem("ca-owner") || "";
+  }catch(e){ return m ? m[1] : ""; }
+}
+const OWNER = ownerToken();
+const H = OWNER ? {"content-type": "application/json", "x-owner-token": OWNER}
+                : {"content-type": "application/json"};
+
+// navigator.clipboard only exists on HTTPS pages; the S3 site is plain HTTP.
+async function copyText(t){
+  try{ await navigator.clipboard.writeText(t); return; }catch(e){}
+  const ta = document.createElement("textarea");
+  ta.value = t; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  if(!ok) throw new Error("copy blocked");
+}
 let mode = "reply", tone = "dry";
 
 const LABELS = {
@@ -214,8 +238,8 @@ function render(drafts){
     const el = card(`<p></p><footer><span class="n">0${i+1}</span>
       <button class="copy">Copy</button></footer>`);
     el.querySelector("p").textContent = t;
-    el.querySelector(".copy").onclick = ev => {
-      navigator.clipboard.writeText(t);
+    el.querySelector(".copy").onclick = async ev => {
+      try{ await copyText(t); }catch(e){ ev.target.textContent = "Select & copy"; return; }
       ev.target.textContent = "Copied";
       ev.target.classList.add("done");
       setTimeout(() => { ev.target.textContent = "Copy"; ev.target.classList.remove("done"); }, 1600);
@@ -234,7 +258,7 @@ function fail(msg){
 async function post(path, body){
   const r = await fetch(API + path, {
     method: "POST",
-    headers: {"content-type": "application/json"},
+    headers: H,
     body: JSON.stringify(body)
   });
   const j = await r.json().catch(() => ({error: "The server sent something unreadable."}));
@@ -281,7 +305,7 @@ async function remove(id, el){
   try{
     const r = await fetch(API + "/watch", {
       method: "DELETE",
-      headers: {"content-type": "application/json"},
+      headers: H,
       body: JSON.stringify({id})
     });
     if(!r.ok) throw new Error("Could not remove that one.");
@@ -311,12 +335,15 @@ function watchRow(item){
 }
 
 async function loadWatchlist(){
+  if(!OWNER) return;
   const box = $("#watchlist");
   try{
-    const r = await fetch(API + "/watch");
+    const r = await fetch(API + "/watch", {headers: H});
     if(!r.ok) throw new Error("no");
     const {items = []} = await r.json();
     $("#wrap-watch").hidden = false;
+    $("#watch").hidden = false;
+    $("#strip").hidden = false;
     box.innerHTML = "";
     if(!items.length){
       box.innerHTML = `<div class="empty">Nothing queued. No email tomorrow &mdash;

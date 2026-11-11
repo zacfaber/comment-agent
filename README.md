@@ -21,7 +21,7 @@ emailed at 7am Pacific. Nothing queued means no email — no streak, no nag, no 
 ```
 S3 static site ──▶ HTTP API ──▶ comment-agent-api ──▶ Bedrock (Claude Sonnet 4.5)
                                       └────────▶ DynamoDB  comment-agent-watchlist
-EventBridge 14:00 UTC ──▶ comment-agent-digest ──▶ Bedrock ──▶ SES ──▶ inbox
+Scheduler 7am PT ──▶ comment-agent-digest ──▶ Bedrock ──▶ SES ──▶ inbox
 ```
 
 | File | What it is |
@@ -59,8 +59,14 @@ aws ses get-identity-verification-attributes --identities zacfaber@icloud.com
 
 ## Notes to self
 
-- The API is public and unauthenticated. The stage is throttled to 2 req/s, burst 5, which
-  is the only thing between a stray crawler and a Bedrock bill.
+- `/draft` is public. `/watch` needs an `x-owner-token` header that matches the Lambda's
+  `OWNER_TOKEN`, so the watchlist and the morning email are yours alone. Deploy prints an
+  `/#owner=…` link; open it once and the browser keeps the token. Visitors without it never
+  see the Watch button.
+- Spend guards: stage throttled to 2 req/s (burst 5), API Lambda capped at 2 concurrent
+  executions, and a monthly AWS Budgets alert (`BUDGET_USD`, default $20) to the digest address.
+- The digest runs on EventBridge Scheduler in `America/Los_Angeles`, so it's 7am year-round.
+  It never retries on its own, and one failed draft doesn't sink the rest.
 - Watched threads carry a 30-day `ttl`, so the table cleans itself out.
 - `digest.py` marks an item `drafted` only *after* SES accepts the email. A send failure
   costs a retry, not the draft.

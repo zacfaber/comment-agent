@@ -1,5 +1,6 @@
 """Comment Agent API. One Lambda, three routes, behind an HTTP API."""
 
+import hmac
 import json
 import os
 import re
@@ -14,13 +15,16 @@ from voice import build_prompt
 
 MODEL_ID = os.environ.get("MODEL_ID", "us.anthropic.claude-sonnet-4-5-20250929-v1:0")
 TABLE = os.environ["TABLE_NAME"]
+# The watchlist is the owner's alone. No token configured means nobody gets in.
+OWNER_TOKEN = os.environ.get("OWNER_TOKEN", "")
+TONES_OK = {"dry", "warm", "contrarian", "technical", "kitchen"}
 
 bedrock = boto3.client("bedrock-runtime")
 table = boto3.resource("dynamodb").Table(TABLE)
 
 CORS = {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "content-type",
+    "Access-Control-Allow-Headers": "content-type,x-owner-token",
     "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
     "Content-Type": "application/json",
 }
@@ -35,6 +39,19 @@ def encode(obj):
 
 def reply(code, body):
     return {"statusCode": code, "headers": CORS, "body": json.dumps(body, default=encode)}
+
+
+def is_owner(event):
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    given = headers.get("x-owner-token", "")
+    return bool(OWNER_TOKEN) and hmac.compare_digest(given, OWNER_TOKEN)
+
+
+def clamp_count(value):
+    try:
+        return max(1, min(int(value), 5))
+    except (TypeError, ValueError):
+        return 3
 
 
 def parse_drafts(raw, count):
@@ -84,11 +101,14 @@ def handler(event, _ctx):
                 body.get("mode", "comment"),
                 text[:6000],
                 body.get("tone", "dry"),
-                min(int(body.get("count", 3)), 5),
+                clamp_count(body.get("count", 3)),
                 body.get("persona"),
                 body.get("author"),
             )
             return reply(200, {"drafts": drafts})
+
+        if path == "/watch" and not is_owner(event):
+            return reply(403, {"error": "The watchlist is private."})
 
         if path == "/watch" and method == "POST":
             text = (body.get("text") or "").strip()
@@ -100,6 +120,7 @@ def handler(event, _ctx):
                 "text": text[:6000],
                 "author": (body.get("author") or "someone in your network").strip()[:120],
                 "mode": body.get("mode", "comment"),
+                "tone": body.get("tone") if body.get("tone") in TONES_OK else "dry",
                 "drafted": False,
                 "ttl": int(time.time()) + 60 * 60 * 24 * 30,
             }
